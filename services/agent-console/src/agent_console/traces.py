@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from investigator_agent.evaluation.scoring import diagnosis_label
 from pydantic import BaseModel
 
 MAX_TRACES = 200
@@ -44,9 +45,15 @@ def _predicted(result: dict[str, Any]) -> str | None:
     report = result.get("report") or {}
     if not report:
         return None
-    label = f"{report.get('category')}/{report.get('component')}"
-    dependency = report.get("dependency", "none")
-    return f"{label}->{dependency}" if dependency != "none" else label
+    labels = {
+        diagnosis_label(
+            cause.get("category"),
+            cause.get("component"),
+            cause.get("dependency", "none"),
+        )
+        for cause in (report, *report.get("additional_causes", []))
+    }
+    return ", ".join(sorted(labels))
 
 
 def investigation_source(path: Path, result: dict[str, Any]) -> str | None:
@@ -92,7 +99,7 @@ def _make(
             system=result.get("system", "?"),
             symptom=result.get("symptom", ""),
             created=created,
-            predicted=_predicted(result),
+            predicted=(score or {}).get("predicted") or _predicted(result),
             correct=score.get("correct") if score else None,
             case_id=(record or {}).get("case_id") or (score or {}).get("case_id"),
             # The evaluation run label is authoritative for its traces.

@@ -1,7 +1,7 @@
 """Messages exchanged between MAS roles."""
 
 import json
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -22,7 +22,6 @@ SPECIALIST_TOOLS: dict[str, tuple[str, ...]] = {
 }
 TRIAGE_TOOLS = ("get_service_status",)
 MAX_TASKS_PER_ROUND = 3
-MAX_OBSERVATION_CHARS = 1500
 
 
 class SpecialistTask(BaseModel):
@@ -63,29 +62,12 @@ class SpecialistResult(BaseModel):
     findings: SpecialistFindings | None = None
 
 
-def _clip_result(result: dict[str, Any]) -> str:
-    text = json.dumps(result, ensure_ascii=False)
-    if len(text) <= MAX_OBSERVATION_CHARS:
-        return text
-    data = result.get("data") or {}
-    logs = data.get("logs")
-    if isinstance(logs, str):
-        # Drop the oldest log lines: the newest ones carry the failure events.
-        kept = logs.splitlines()
-        while len(kept) > 1 and len(text) > MAX_OBSERVATION_CHARS:
-            kept.pop(0)
-            clipped = {**data, "logs": "\n".join(kept), "truncated_by_agent": True}
-            text = json.dumps({**result, "data": clipped}, ensure_ascii=False)
-        if len(text) <= MAX_OBSERVATION_CHARS:
-            return text
-    return text[:MAX_OBSERVATION_CHARS] + "...(truncated)"
-
-
 def observation_log(records: list[ToolCallRecord]) -> str:
     lines = []
     for number, record in enumerate(records, start=1):
         arguments = json.dumps(record.arguments, ensure_ascii=False)
-        result = _clip_result(record.result)
+        # ToolRegistry already bounded the response seen by the specialist.
+        result = json.dumps(record.result, ensure_ascii=False)
         lines.append(
             f"#{number} [{record.agent}] {record.tool}({arguments}) -> {result}"
         )

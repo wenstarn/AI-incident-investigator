@@ -15,6 +15,10 @@ ENV_NAMES = {
     "llm_max_retries": "LLM_MAX_RETRIES",
     "llm_extra_body": "LLM_EXTRA_BODY",
     "max_steps": "AGENT_MAX_STEPS",
+    "check_timeline": "AGENT_CHECK_TIMELINE",
+    "cause_check": "AGENT_CAUSE_CHECK",
+    "observed_citations": "AGENT_OBSERVED_CITATIONS",
+    "critic_evidence": "AGENT_CRITIC_EVIDENCE",
     "max_tool_output_chars": "AGENT_MAX_TOOL_OUTPUT_CHARS",
     "mas_max_review_rounds": "MAS_MAX_REVIEW_ROUNDS",
     "mas_specialist_max_steps": "MAS_SPECIALIST_MAX_STEPS",
@@ -31,6 +35,12 @@ class AgentConfig(BaseModel):
     # Provider-specific request fields, e.g. {"reasoning_effort": "none"}.
     llm_extra_body: dict[str, Any] = Field(default_factory=dict)
     max_steps: int = Field(default=12, ge=1, le=50)
+    check_timeline: bool = False
+    cause_check: bool = False
+    # Check cited log lines against all received logs, not the short timeline.
+    observed_citations: bool = False
+    critic_evidence: bool = False
+    checkout_request: str | None = None
     max_tool_output_chars: int = Field(default=6000, ge=500, le=60000)
     mas_max_review_rounds: int = Field(default=2, ge=0, le=5)
     mas_specialist_max_steps: int = Field(default=6, ge=1, le=30)

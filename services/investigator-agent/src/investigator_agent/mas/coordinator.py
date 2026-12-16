@@ -19,6 +19,7 @@ from investigator_agent.prompts import (
 )
 from investigator_agent.report import IncidentReport
 from investigator_agent.single_agent import SUBMIT_REPORT, symptom_message
+from investigator_agent.timeline import CITATIONS
 from investigator_agent.tools import ToolRegistry
 
 DISPATCH = FinalTool(
@@ -54,7 +55,12 @@ async def triage(
     outcome = await run_tool_loop(
         llm=llm,
         agent_name="coordinator-triage",
-        system_prompt=COORDINATOR_TRIAGE_PROMPT,
+        system_prompt=COORDINATOR_TRIAGE_PROMPT
+        + (
+            "\nDispatch log collection to infrastructure." + CITATIONS
+            if config.checkout_request
+            else ""
+        ),
         user_prompt=symptom_message(symptom),
         registry=registry.subset(TRIAGE_TOOLS),
         final_tool=DISPATCH,
@@ -75,6 +81,9 @@ async def synthesize(
     observations: str,
     critic_issues: list[str],
     on_event: EventSink | None = None,
+    *,
+    previous_report: IncidentReport | None = None,
+    rules: str = "",
 ) -> tuple[IncidentReport | None, LoopOutcome]:
     findings = json.dumps(
         [result.model_dump(mode="json") for result in specialist_results],
@@ -83,15 +92,24 @@ async def synthesize(
     )
     issues = "\n".join(f"- {issue}" for issue in critic_issues) or "- (none)"
     hypothesis_text = "\n".join(f"- {item}" for item in hypotheses) or "- (none)"
+    revision = ""
+    if previous_report is not None:
+        revision = (
+            f"Previous draft (not evidence):\n{previous_report.model_dump_json()}\n\n"
+            "Check each criticism against the observations. Correct unsupported "
+            "claims. If you change a diagnosis, cite the observation that warrants "
+            "the change. An incomplete excerpt alone cannot rule out a cause.\n\n"
+        )
     outcome = await run_tool_loop(
         llm=llm,
         agent_name="coordinator-synthesis",
-        system_prompt=COORDINATOR_SYNTHESIS_PROMPT,
+        system_prompt=COORDINATOR_SYNTHESIS_PROMPT + rules,
         user_prompt=(
             f"Symptom report:\n{symptom}\n\n"
             f"Hypotheses:\n{hypothesis_text}\n\n"
             f"Specialist findings:\n{findings}\n\n"
             f"Observation log (raw tool results):\n{observations}\n\n"
+            f"{revision}"
             f"Critic issues to address:\n{issues}"
         ),
         registry=None,

@@ -6,13 +6,14 @@ from investigator_agent.config import AgentConfig
 from investigator_agent.events import EventRecorder, EventSink, emit
 from investigator_agent.llm import LLMClient
 from investigator_agent.loop import FinalTool, run_tool_loop
-from investigator_agent.prompts import SINGLE_AGENT_PROMPT
+from investigator_agent.prompts import CAUSE_CHECK, SINGLE_AGENT_PROMPT, TIMELINE_CHECK
 from investigator_agent.report import (
     IncidentReport,
     InvestigationResult,
     finished_event,
     inconclusive_report,
 )
+from investigator_agent.timeline import CITATIONS, timeline, visible_results
 from investigator_agent.tools import ToolRegistry
 
 SUBMIT_REPORT = FinalTool(
@@ -45,7 +46,10 @@ class SingleAgent:
         outcome = await run_tool_loop(
             llm=self._llm,
             agent_name="single-investigator",
-            system_prompt=SINGLE_AGENT_PROMPT,
+            system_prompt=SINGLE_AGENT_PROMPT
+            + (TIMELINE_CHECK if self._config.check_timeline else "")
+            + (CAUSE_CHECK if self._config.cause_check else "")
+            + (CITATIONS if self._config.checkout_request else ""),
             user_prompt=symptom_message(symptom),
             registry=self._registry,
             final_tool=SUBMIT_REPORT,
@@ -69,6 +73,12 @@ class SingleAgent:
             duration_s=round(time.monotonic() - started, 3),
             transcript=[{"agent": "single-investigator", "messages": outcome.messages}],
         )
+        if self._config.checkout_request:
+            log = timeline(
+                visible_results(outcome.messages), self._config.checkout_request
+            )
+            audit = log.audit(report, self._config.observed_citations)
+            emit(recorder, "citation_check", agent="single-investigator", **audit)
         emit(recorder, "investigation_finished", **finished_event(result))
         result.events = recorder.events
         return result

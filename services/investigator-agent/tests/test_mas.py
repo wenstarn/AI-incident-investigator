@@ -8,11 +8,11 @@ from investigator_agent.evaluation.replay import ReplayWorld
 from investigator_agent.evaluation.scoring import score
 from investigator_agent.llm import LLMError
 from investigator_agent.mas.models import (
-    MAX_OBSERVATION_CHARS,
     SPECIALIST_TOOLS,
     observation_log,
 )
 from investigator_agent.mas.system import MultiAgentSystem
+from investigator_agent.prompts import CRITIC_EVIDENCE
 from investigator_agent.testing import ScriptedLLM, call, respond
 from investigator_agent.tools import TOOL_SPECS, ToolCallRecord, ToolRegistry
 
@@ -203,6 +203,34 @@ def test_critic_rejection_triggers_second_round():
     assert (
         "Не исключена ошибка конфигурации" in second_synthesis["messages"][1]["content"]
     )
+    assert DOWN_REPORT["summary"] in second_synthesis["messages"][1]["content"]
+    assert (
+        "Previous draft"
+        not in next(c for c in llm.calls if c["role"] == "coordinator-synthesis")[
+            "messages"
+        ][1]["content"]
+    )
+
+
+def test_critic_evidence_flag_reaches_only_critic():
+    def script():
+        return ScriptedLLM(
+            {
+                "coordinator-triage": [dispatch(("datastore", "PING"))],
+                "specialist-datastore": [findings()],
+                "coordinator-synthesis": [
+                    respond(call("submit_report", **DOWN_REPORT))
+                ],
+                "critic": [verdict(True)],
+            }
+        )
+
+    for flag in (False, True):
+        llm = script()
+        asyncio.run(system(llm, critic_evidence=flag).investigate("symptom"))
+        for c in llm.calls:
+            has = CRITIC_EVIDENCE in c["messages"][0]["content"]
+            assert has == (flag and c["role"] == "critic")
 
 
 def test_review_rounds_are_limited():
@@ -237,6 +265,18 @@ def test_triage_without_dispatch_falls_back_to_all_specialists():
         }
     )
     result = asyncio.run(system(llm).investigate("symptom"))
+    from investigator_agent import prompts
+    from investigator_agent.timeline import CITATIONS
+
+    for c in llm.calls:
+        for rule in (
+            CITATIONS,
+            prompts.TIMELINE_CHECK,
+            prompts.CAUSE_CHECK,
+            prompts.CAUSE_TIMING,
+            CRITIC_EVIDENCE,
+        ):
+            assert rule not in c["messages"][0]["content"]
     assert result.details["triage_fallback"] is True
     assert len(result.details["rounds"][0]["tasks"]) == 3
     assert result.status == "completed"
@@ -289,9 +329,7 @@ def test_specialists_run_concurrently():
     assert all(record.status == "ok" for record in result.tool_calls)
 
 
-def test_observation_log_keeps_newest_log_lines():
-    # Synthesis and the critic see only this log: the newest lines with the
-    # failure events must survive the per-result limit.
+def test_observation_log_preserves_full_results():
     for world, event in (
         ("INC-002", "redis_connection_failed"),
         ("INC-006", "redis_connection_failed"),
@@ -301,13 +339,10 @@ def test_observation_log_keeps_newest_log_lines():
         _, record = asyncio.run(
             registry.execute("get_service_logs", {"service": "order-service"}, "x")
         )
-        logs = record.result["data"]["logs"]
-        assert len(json.dumps(record.result)) > MAX_OBSERVATION_CHARS
-        line = observation_log([record])
-        result = line.split(" -> ", 1)[1]
-        assert len(result) <= MAX_OBSERVATION_CHARS
-        assert event in result
-        assert logs.splitlines()[-1] in json.loads(result)["data"]["logs"]
+        assert len(json.dumps(record.result)) > 1500
+        full = observation_log([record]).split(" -> ", 1)[1]
+        assert json.loads(full) == record.result
+        assert event in full
 
 
 def test_observation_log_short_and_non_log_results():
@@ -323,4 +358,32 @@ def test_observation_log_short_and_non_log_results():
     big = small.model_copy(
         update={"result": {"tool": "t", "status": "ok", "data": {"x": "a" * 5000}}}
     )
-    assert observation_log([big]).endswith("...(truncated)")
+    assert observation_log([big]).endswith(json.dumps(big.result))
+
+
+def test_revision_without_new_checks_preserves_observations_and_first_report():
+    from investigator_agent.evaluation.compound import assess_reports
+
+    llm = ScriptedLLM(
+        {
+            "coordinator-triage": [dispatch(("infrastructure", "Логи"))],
+            "specialist-infrastructure": [
+                respond(call("get_service_logs", service="order-service")),
+                findings(),
+            ],
+            "coordinator-synthesis": [
+                respond(call("submit_report", **DOWN_REPORT)),
+                respond(call("submit_report", **REDIS_PORT_REPORT)),
+            ],
+            "critic": [verdict(False), verdict(True)],
+        }
+    )
+    result = asyncio.run(system(llm).investigate("test"))
+    expected = ["dependency_misconfiguration/order-service->redis"]
+    assert assess_reports(result, expected)["transitions"] == [[False, True]]
+    observation = observation_log(result.tool_calls)
+    assert len(observation) > 1500
+    for c in llm.calls:
+        if c["role"] in ("critic", "coordinator-synthesis"):
+            assert observation in c["messages"][1]["content"]
+    assert "Previous draft" in llm.calls[-2]["messages"][1]["content"]

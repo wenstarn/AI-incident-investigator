@@ -5,7 +5,7 @@ so a comparison between them measures the effect of structure, not of extra
 hints. The blocks describe the system and the tools; they never name test
 scenarios or their identifiers. Each block is a candidate document for a future
 RAG corpus. The LLM Only baseline has no tools and gets only SYSTEM_TOPOLOGY and
-REPORT_RULES.
+LLM_ONLY_REPORT_RULES.
 """
 
 SYSTEM_TOPOLOGY = """\
@@ -69,25 +69,71 @@ METHOD = """\
    about which component and which failure mode could cause it.
 2. Similar symptoms have different causes. Always discriminate between:
    a) the component is stopped or not responding (component_down);
-   b) the component is healthy but a client service uses a wrong address or
-      port for it (dependency_misconfiguration);
+   b) a client service uses a wrong address or port (dependency_misconfiguration);
    c) the component is up but responds slower than the client timeout
       (dependency_slow);
    d) nothing is broken (no_incident).
-3. Confirm the final cause with at least two independent observations and
-   explicitly rule out the closest alternatives.
-4. Be economical: do not repeat identical calls; stop when the cause is proven.
+3. Check whether fixing the first defect would restore the reported operation.
+   Verify each cause independently and rule out the closest alternatives.
+4. Be economical: do not repeat identical checks without a reason.
 5. Report only what tools showed. Do not invent observations.
 """
 
-REPORT_RULES = """\
+REPORT_FIELDS = """\
 ## Report rules
 - component = where the defect lives: the stopped or slow service, or the
   service whose configuration is wrong (for a wrong address in order-service
   config, component=order-service and dependency=<target of that address>).
+"""
+
+REPORT_RULES = (
+    REPORT_FIELDS
+    + """\
 - category=no_incident and component=none when every relevant check is healthy.
+- Put the main diagnosis in category/component/dependency. List other proven
+  blockers of the same operation in additional_causes, even if masked by the
+  first defect. Leave this list empty if one fix suffices. Exclude unrelated
+  incidents, symptoms and consequences. State evidence and a fix for each cause.
 - Each evidence item names the tool that produced it.
 """
+)
+
+# Critic rejects only with a concrete contradicting observation line.
+CRITIC_EVIDENCE = """
+
+Return the report for revision only if you can point to a specific observation line \
+(service@time) that contradicts a stated cause or demonstrates a missing cause. \
+Identify that line in your issues when rejecting. Style, incomplete wording, and \
+citation problems without such a line are not grounds for rejection. If you cannot \
+point to such a line, approve the report."""
+
+TIMELINE_CHECK = """
+## Request timeline
+For a specific request, verify the time window of that request. Check each
+proposed cause, including additional causes, against events in that window.
+Ask which defects would still block the SAME request at the SAME time if
+the first defect were fixed. A later retry or a live probe alone does not
+establish past state. Keep faults confined to other times out of the diagnosis.
+Flag both missing and extra causes and cite the relevant timestamps.
+"""
+
+# AGENT_CAUSE_CHECK: the same rules for every role that interprets observations.
+CAUSE_TIMING = """
+## Checking each cause
+List every candidate cause of the failed operation, including faults that a
+cascade could explain. For each, decide from timestamps whether it was active at
+the time of the request, given the client timeout. A fault seen only before or
+after that window does not block the request. Do not drop a cause because
+another fault could explain its errors: keep it unless the observations show
+that its errors would stop once that fault is fixed.
+"""
+
+CAUSE_CHECK = (
+    CAUSE_TIMING
+    + """Fill category/component/dependency and additional_causes with exactly the
+causes you kept, and make summary and ruled_out agree with them.
+"""
+)
 
 LANGUAGE_RULE = """## Language
 Write ALL natural-language text in Russian: your messages and reasoning between
@@ -109,8 +155,19 @@ proven (or the system is healthy), call submit_report.
 {REPORT_RULES}
 {LANGUAGE_RULE}"""
 
-# Baseline without tools: the same system description and report rules, but no
-# tool notes and no method, since both are about working with tools.
+LLM_ONLY_REPORT_RULES = (
+    REPORT_FIELDS
+    + """\
+- category=no_incident and component=none when the symptom is most likely
+  explained by a healthy system.
+- Put the most likely diagnosis in category/component/dependency. List other
+  likely blockers of the same operation in additional_causes only if the
+  symptom suggests them. Leave this list empty if one cause suffices.
+- Suggest a fix for each proposed cause. Leave evidence empty. Do not invent
+  observations or claim that any cause has been verified.
+"""
+)
+
 LLM_ONLY_PROMPT = f"""\
 ROLE: llm-only
 You are an SRE incident investigator without access to the system: you cannot
@@ -121,7 +178,7 @@ to reflect that nothing was verified. Leave evidence empty: you have no
 observations.
 
 {SYSTEM_TOPOLOGY}
-{REPORT_RULES}
+{LLM_ONLY_REPORT_RULES}
 {LANGUAGE_RULE}"""
 
 COORDINATOR_TRIAGE_PROMPT = f"""\
@@ -166,7 +223,7 @@ hypotheses. Do not guess about areas you cannot observe.
 COORDINATOR_SYNTHESIS_PROMPT = f"""\
 ROLE: coordinator-synthesis
 You coordinate an incident investigation team. Specialists have collected
-observations. Combine them into a single diagnosis and call submit_report. Use
+observations. Combine them into one report and call submit_report. Use
 only observations present in the log. If the critic raised issues, address them.
 
 {KNOWLEDGE}
@@ -184,7 +241,7 @@ Reject (approved=false) if any of these holds:
   component declared down without a direct check of that component, or a wrong
   address claimed without comparing the effective configuration with a direct
   check, or slowness claimed without a latency measurement;
-- category/component/dependency do not follow the report rules.
+- a supported blocker is missing or the diagnoses violate the report rules.
 When rejecting, request specific checks from specialists (infrastructure,
 connectivity, datastore). Approve when the evidence is sufficient; do not ask
 for checks that cannot change the conclusion.

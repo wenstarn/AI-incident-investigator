@@ -40,7 +40,7 @@ from investigator_agent.evaluation.runner import (
     reproduce_symptom,
     wait_until,
 )
-from investigator_agent.evaluation.scoring import diagnosis_label, is_correct
+from investigator_agent.evaluation.scoring import causes, diagnosis_label, is_correct
 from investigator_agent.factory import make_investigator
 from investigator_agent.llm import LLMClient, LLMError, OpenAICompatibleClient
 from investigator_agent.playback import events_for_playback
@@ -193,9 +193,7 @@ def create_app(
                     evaluation = {
                         "case_id": case.id,
                         "expected": _expected_label(case),
-                        "predicted": diagnosis_label(
-                            report.category, report.component, report.dependency
-                        ),
+                        "predicted": ", ".join(causes(report)),
                         "correct": is_correct(result, case.expected),
                     }
                     # Stored with the result so the trace list and playback

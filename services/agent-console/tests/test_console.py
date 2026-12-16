@@ -311,3 +311,45 @@ def test_requests_from_other_sites_are_rejected(setup):
         client.get("/api/options", headers={"X-Agent-Console": ""}).status_code == 200
     )
     assert client.get("/", headers={"host": "localhost:3010"}).status_code == 200
+
+
+def test_live_multiple_causes_and_playback(setup, monkeypatch):
+    client, controller, *_ = setup
+    break_stand(controller, "INC-002")
+    monkeypatch.setitem(
+        REPORT,
+        "additional_causes",
+        [
+            dict(
+                category="dependency_misconfiguration",
+                component="order-service",
+                dependency="user-service",
+            )
+        ],
+    )
+    run = client.post("/api/investigations", json={"symptom": "Ошибки Redis"}).json()
+    events = read_stream(client, f"/api/investigations/{run['id']}/stream")
+    evaluation = next(e for e in events if e["type"] == "evaluation")
+    expected = (
+        "component_down/redis, dependency_misconfiguration/order-service->user-service"
+    )
+    assert not evaluation["correct"] and evaluation["predicted"] == expected
+    trace = client.get("/api/traces").json()[0]
+    assert trace["predicted"] == expected
+    playback = read_stream(client, f"/api/traces/{trace['id']}/stream?speed=1000")
+    assert any(e.get("predicted") == expected for e in playback)
+
+
+def test_trace_prediction_sources(tmp_path):
+    from agent_console.traces import _make
+
+    result = dict(system="single", source="live", report=dict(REPORT))
+    assert _make(tmp_path, 0, result, None).info.predicted == "component_down/redis"
+    result["report"]["additional_causes"] = [GUESS]
+    assert _make(tmp_path, 0, result, None).info.predicted == (
+        "component_down/redis, component_down/user-service"
+    )
+    result["details"] = {"evaluation": {"predicted": "console"}}
+    assert _make(tmp_path, 0, result, None).info.predicted == "console"
+    record = {"score": {"predicted": "evaluation"}}
+    assert _make(tmp_path, 0, result, record).info.predicted == "evaluation"

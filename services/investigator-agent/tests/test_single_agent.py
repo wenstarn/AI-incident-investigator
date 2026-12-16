@@ -114,3 +114,18 @@ def test_prompts_do_not_leak_scenarios_or_controller():
         assert "controller" not in lowered and "8003" not in lowered
         assert not re.search(r"\bfault", lowered)
         assert "9999" not in lowered
+
+
+def test_default_prompt_and_legacy_report():
+    from investigator_agent.single_agent import SUBMIT_REPORT
+    from investigator_agent.timeline import CITATIONS
+
+    llm = ScriptedLLM({ROLE: [respond(call("submit_report", **WRONG_PORT_REPORT))]})
+    result = asyncio.run(agent(llm).investigate("test"))
+    prompt = llm.calls[0]["messages"][0]["content"]
+    for rule in (CITATIONS, prompts.TIMELINE_CHECK, prompts.CAUSE_CHECK):
+        assert rule not in prompt
+    schema = SUBMIT_REPORT.schema()["function"]["parameters"]
+    assert "additional_causes" in schema["properties"]
+    assert "additional_causes" not in schema["required"]
+    assert result.report.additional_causes == []
