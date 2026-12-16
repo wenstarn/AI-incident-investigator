@@ -12,7 +12,7 @@ from investigator_agent.mas.models import (
     SpecialistResult,
     SpecialistTask,
 )
-from investigator_agent.prompts import specialist_prompt
+from investigator_agent.prompts import CAUSE_TIMING, specialist_prompt
 from investigator_agent.tools import ToolRegistry
 
 SUBMIT_FINDINGS = FinalTool(
@@ -35,7 +35,8 @@ async def run_specialist(
     outcome = await run_tool_loop(
         llm=llm,
         agent_name=f"specialist-{task.specialist}",
-        system_prompt=specialist_prompt(task.specialist),
+        system_prompt=specialist_prompt(task.specialist)
+        + (CAUSE_TIMING if config.cause_check else ""),
         user_prompt=(
             f"Symptom report:\n{symptom}\n\n"
             f"Coordinator hypotheses:\n{hypothesis_text}\n\n"

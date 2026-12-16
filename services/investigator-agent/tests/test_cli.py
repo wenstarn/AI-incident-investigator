@@ -82,3 +82,66 @@ def test_llm_only_formatting_without_evidence_and_tools():
     text = format_result(asyncio.run(agent.investigate("Сайт тормозит")))
     assert "Система: llm_only" in text
     assert "Доказательства:\n  нет" in text and "Вызовы инструментов:\n  нет" in text
+
+
+def test_experimental_settings(monkeypatch, tmp_path):
+    from investigator_agent.envfile import AGENT_KEYS
+
+    flags = ["check_timeline", "cause_check", "observed_citations", "critic_evidence"]
+    monkeypatch.setattr(os, "environ", {})
+    assert not any(getattr(AgentConfig(), key) for key in flags)
+    env = tmp_path / "test-settings"
+    env.write_text("".join(f"AGENT_{key.upper()}=true\n" for key in flags))
+    load_env_file(env, AGENT_KEYS)
+    config = AgentConfig.from_env()
+    assert all(getattr(config, key) for key in flags)
+
+
+def test_format_all_causes():
+    report = call(
+        "submit_report",
+        summary="test",
+        category="component_down",
+        component="redis",
+        confidence=1,
+        additional_causes=[dict(category="component_down", component="postgres")],
+    )
+    llm = ScriptedLLM({"single-investigator": [respond(report)]})
+    registry = ToolRegistry(ReplayWorld.named("healthy").backend())
+    text = format_result(
+        asyncio.run(SingleAgent(llm, registry, AgentConfig()).investigate("test"))
+    )
+    assert "component=redis" in text and "component=postgres" in text
+
+
+def test_compound_env_file(tmp_path, monkeypatch):
+    import sys
+
+    from investigator_agent.evaluation import compound
+
+    env = tmp_path / "settings"
+    env.write_text(
+        "LLM_BASE_URL=http://localhost:1234\nLLM_MODEL=test\nAGENT_MAX_STEPS=4\nOTHER=1\n"
+    )
+    monkeypatch.setattr(os, "environ", {"AGENT_MAX_STEPS": "6"})
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "compound",
+            "--suite",
+            "hardset",
+            "--out",
+            str(tmp_path),
+            "--env-file",
+            str(env),
+        ],
+    )
+
+    async def capture(llm, config, directory, **kwargs):
+        assert config.llm_base_url == "http://localhost:1234"
+        assert config.llm_model == "test" and config.max_steps == 6
+        assert "OTHER" not in os.environ
+
+    monkeypatch.setattr(compound, "run", capture)
+    compound.main()

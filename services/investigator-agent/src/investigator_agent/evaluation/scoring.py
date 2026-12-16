@@ -5,7 +5,7 @@ from statistics import mean
 from pydantic import BaseModel
 
 from investigator_agent.evaluation.cases import ExpectedDiagnosis
-from investigator_agent.report import InvestigationResult
+from investigator_agent.report import Diagnosis, IncidentReport, InvestigationResult
 from investigator_agent.tools import ToolCallRecord
 
 REJECTED_CALLS = frozenset({"tool_not_allowed", "invalid_arguments"})
@@ -34,13 +34,21 @@ def diagnosis_label(category: str, component: str, dependency: str = "none") -> 
     return f"{label}->{dependency}" if dependency != "none" else label
 
 
+def label(cause: Diagnosis | ExpectedDiagnosis) -> str:
+    return diagnosis_label(cause.category, cause.component, cause.dependency)
+
+
+def causes(report: IncidentReport) -> list[str]:
+    return sorted({label(report), *(label(c) for c in report.additional_causes)})
+
+
 def _error_type(record: ToolCallRecord) -> str | None:
     return (record.result.get("error") or {}).get("type")
 
 
 def is_correct(result: InvestigationResult, expected: ExpectedDiagnosis) -> bool:
     report = result.report
-    if report.category != expected.category:
+    if report.category != expected.category or len(causes(report)) != 1:
         return False
     if expected.category == "no_incident":
         return True
@@ -77,10 +85,8 @@ def score(
         correct=correct,
         partial=not correct and report.category == expected.category,
         grounded=is_grounded(result),
-        predicted=diagnosis_label(report.category, report.component, report.dependency),
-        expected=diagnosis_label(
-            expected.category, expected.component, expected.dependency
-        ),
+        predicted=", ".join(causes(report)),
+        expected=label(expected),
         status=result.status,
         tool_calls=len(result.tool_calls),
         invalid_tool_calls=sum(

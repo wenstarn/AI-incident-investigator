@@ -27,15 +27,14 @@ class Evidence(BaseModel):
     observation: str = Field(description="What exactly the tool showed")
 
 
-class IncidentReport(BaseModel):
+class Diagnosis(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    summary: str = Field(description="Short diagnosis in one or two sentences")
     category: Category = Field(
         description=(
             "component_down: a container/process is stopped or not responding; "
-            "dependency_misconfiguration: a service uses a wrong address/port for a "
-            "healthy dependency; dependency_slow: a dependency is up but answers "
+            "dependency_misconfiguration: a service uses a wrong address/port; "
+            "dependency_slow: a dependency is up but answers "
             "slower than the client timeout; no_incident: everything checked is "
             "healthy; unknown: evidence is insufficient"
         )
@@ -52,6 +51,14 @@ class IncidentReport(BaseModel):
             "For dependency_misconfiguration: the dependency that the wrong "
             "configuration points to; otherwise none"
         ),
+    )
+
+
+class IncidentReport(Diagnosis):
+    summary: str = Field(description="Short diagnosis in one or two sentences")
+    additional_causes: list[Diagnosis] = Field(
+        default_factory=list,
+        description="Other verified defects blocking the same operation, if any",
     )
     evidence: list[Evidence] = Field(
         default_factory=list, description="Observations supporting the diagnosis"

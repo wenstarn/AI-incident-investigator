@@ -9,6 +9,7 @@ Flow::
                              checks
 """
 
+import json
 import time
 from typing import Any
 
@@ -17,14 +18,20 @@ from investigator_agent.events import EventRecorder, EventSink, emit
 from investigator_agent.llm import LLMClient, Usage
 from investigator_agent.loop import LoopOutcome
 from investigator_agent.mas import coordinator, critic
-from investigator_agent.mas.models import SpecialistResult, observation_log
+from investigator_agent.mas.models import (
+    SpecialistResult,
+    SpecialistTask,
+    observation_log,
+)
 from investigator_agent.mas.specialists import run_specialists
+from investigator_agent.prompts import CAUSE_CHECK, TIMELINE_CHECK
 from investigator_agent.report import (
     IncidentReport,
     InvestigationResult,
     finished_event,
     inconclusive_report,
 )
+from investigator_agent.timeline import CITATIONS, timeline
 from investigator_agent.tools import ToolCallRecord, ToolRegistry
 
 
@@ -54,11 +61,17 @@ class MultiAgentSystem:
     name = "mas"
 
     def __init__(
-        self, llm: LLMClient, registry: ToolRegistry, config: AgentConfig
+        self,
+        llm: LLMClient,
+        registry: ToolRegistry,
+        config: AgentConfig,
+        *,
+        timeline_context: bool = True,
     ) -> None:
         self._llm = llm
         self._registry = registry
         self._config = config
+        self._timeline_context = timeline_context
 
     async def investigate(
         self, symptom: str, on_event: EventSink | None = None
@@ -103,26 +116,69 @@ class MultiAgentSystem:
                 results.append(result)
                 run.add(f"specialist-{result.specialist}", specialist_outcome)
 
+            observations = observation_log(run.tool_calls)
+            request_id = self._config.checkout_request
+            log = None
+            if request_id:
+                log = timeline((call.result for call in run.tool_calls), request_id)
+                # Without the timeline the Coordinator gets single's instructions.
+                context = log.context() if self._timeline_context else CITATIONS
+                observations += "\n" + context
+            # With cause_check the author of the report gets single's rules.
+            timing = TIMELINE_CHECK if self._config.check_timeline else ""
+            rules = timing + CAUSE_CHECK if self._config.cause_check else ""
             draft, outcome = await coordinator.synthesize(
                 self._llm,
                 symptom,
                 plan.hypotheses,
                 results,
-                observation_log(run.tool_calls),
+                observations,
                 critic_issues,
                 run.events,
+                previous_report=report,
+                rules=rules,
             )
             run.add("coordinator-synthesis", outcome)
             if draft is None:
                 llm_failed = outcome.status == "llm_error"
                 break
             report = draft
+            if log is not None:
+                audit = log.audit(report, self._config.observed_citations)
+                emit(run.events, "citation_check", agent="critic", **audit)
+            if log is not None and self._timeline_context:
+                checks = {k: v for k, v in audit.items() if k != "entries"}
+                observations += (
+                    "\nCitation check (references, not diagnosis): "
+                    + json.dumps(checks)
+                    + "\nCheck the meaning of cited lines. Request correction of "
+                    "unverified or missing references, using the existing log "
+                    "if possible."
+                )
             if round_number == self._config.mas_max_review_rounds:
                 round_info["verdict"] = "not reviewed: round limit reached"
                 break
 
+            if log is not None and log.missing and round_number == 0:
+                # One targeted collection round, within the normal review budget.
+                issue = (
+                    f"Для запроса {request_id} не хватает событий в журналах "
+                    f"{', '.join(log.missing)}. Получи полные логи до и после заказа."
+                )
+                tasks = [SpecialistTask(specialist="infrastructure", task=issue)]
+                critic_issues = [issue]
+                round_info["verdict"] = "missing logs: requested by citation check"
+                continue
+
             verdict, outcome = await critic.review(
-                self._llm, symptom, draft, observation_log(run.tool_calls), run.events
+                self._llm,
+                symptom,
+                draft,
+                observations,
+                run.events,
+                check_timeline=self._config.check_timeline,
+                cause_check=self._config.cause_check,
+                critic_evidence=self._config.critic_evidence,
             )
             run.add("critic", outcome)
             if verdict is None:

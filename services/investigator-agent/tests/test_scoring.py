@@ -128,3 +128,23 @@ def test_select_cases():
         assert "INC-999" in str(error)
     else:
         raise AssertionError("unknown case accepted")
+
+
+def test_unique_causes_and_dependency():
+    from investigator_agent.evaluation.scoring import causes
+    from investigator_agent.report import Diagnosis
+
+    expected = CASES_BY_ID["INC-002"].expected
+    run = result("component_down", "redis", "postgres")
+    assert score("INC-002", 1, run, expected).correct
+    assert causes(run.report) == ["component_down/redis->postgres"]
+    run.report.additional_causes = [
+        Diagnosis(category="component_down", component="redis", dependency="postgres")
+    ]
+    assert score("INC-002", 1, run, expected).correct
+    run.report.additional_causes.append(
+        Diagnosis(category="component_down", component="redis")
+    )
+    item = score("INC-002", 1, run, expected)
+    assert not item.correct
+    assert item.predicted == "component_down/redis, component_down/redis->postgres"

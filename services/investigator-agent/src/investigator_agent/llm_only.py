@@ -4,7 +4,7 @@ import time
 
 from investigator_agent.events import EventRecorder, EventSink, emit
 from investigator_agent.llm import LLMClient
-from investigator_agent.loop import run_tool_loop
+from investigator_agent.loop import FinalTool, run_tool_loop
 from investigator_agent.prompts import LLM_ONLY_PROMPT
 from investigator_agent.report import (
     IncidentReport,
@@ -17,6 +17,21 @@ from investigator_agent.single_agent import SUBMIT_REPORT, symptom_message
 # As for the critic: an answer and one retry after a validation error; after
 # that the loop forces submit_report at most twice more (status step_limit).
 LLM_ONLY_MAX_STEPS = 2
+
+
+class _LikelyReport(FinalTool):
+    def schema(self) -> dict:
+        schema = super().schema()
+        fields = schema["function"]["parameters"]["properties"]
+        fields["additional_causes"]["description"] = (
+            "Other likely defects blocking the same operation, if any"
+        )
+        return schema
+
+
+LLM_ONLY_REPORT = _LikelyReport(
+    SUBMIT_REPORT.name, SUBMIT_REPORT.description, SUBMIT_REPORT.model
+)
 
 
 class LLMOnly:
@@ -37,7 +52,7 @@ class LLMOnly:
             system_prompt=LLM_ONLY_PROMPT,
             user_prompt=symptom_message(symptom),
             registry=None,
-            final_tool=SUBMIT_REPORT,
+            final_tool=LLM_ONLY_REPORT,
             max_steps=LLM_ONLY_MAX_STEPS,
             on_event=recorder,
         )

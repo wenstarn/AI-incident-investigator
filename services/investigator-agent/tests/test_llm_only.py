@@ -44,7 +44,10 @@ def test_prompt_has_symptom_and_system_but_no_tool_notes_or_case():
     case = CASES_BY_ID["INC-004"]
     asyncio.run(investigator(llm).investigate(case.symptom))
     system, user = (m["content"] for m in llm.calls[0]["messages"])
-    assert prompts.SYSTEM_TOPOLOGY in system and prompts.REPORT_RULES in system
+    assert prompts.SYSTEM_TOPOLOGY in system and prompts.REPORT_FIELDS in system
+    assert prompts.LLM_ONLY_REPORT_RULES in system
+    assert "Leave evidence empty" in system
+    assert "State evidence" not in system and prompts.REPORT_RULES not in system
     assert prompts.TOOL_NOTES not in system and prompts.METHOD not in system
     assert case.symptom in user
     sent = json.dumps(llm.calls[0]["messages"], ensure_ascii=False)
@@ -76,3 +79,22 @@ def test_step_limit_after_two_retries_gives_unknown():
     result = asyncio.run(investigator(llm).investigate("symptom"))
     assert result.status == "step_limit" and result.llm_calls == 4
     assert result.report.category == "unknown"
+
+
+def test_only_llm_only_describes_likely_causes():
+    descriptions = []
+
+    class Client:
+        async def complete(self, messages, tools, tool_choice):
+            fields = tools[-1]["function"]["parameters"]["properties"]
+            descriptions.append(fields["additional_causes"]["description"])
+            return respond(call("submit_report", **GUESS))
+
+    registry = ToolRegistry(ReplayWorld.named("healthy").backend())
+    for name in ("llm_only", "single"):
+        agent = make_investigator(name, Client(), registry, AgentConfig())
+        asyncio.run(agent.investigate("test"))
+    assert descriptions == [
+        "Other likely defects blocking the same operation, if any",
+        "Other verified defects blocking the same operation, if any",
+    ]

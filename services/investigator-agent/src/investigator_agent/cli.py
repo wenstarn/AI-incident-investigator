@@ -35,6 +35,11 @@ def format_result(result: InvestigationResult) -> str:
         f"Диагноз: {CATEGORY_NAMES[report.category]} "
         f"(category={report.category}, component={report.component}, "
         f"dependency={report.dependency}, confidence={report.confidence:.2f})",
+        *(
+            f"Ещё одна причина: {CATEGORY_NAMES[c.category]} "
+            f"(component={c.component}, dependency={c.dependency})"
+            for c in report.additional_causes
+        ),
         f"Кратко: {report.summary}",
         "Доказательства:",
         *(
