@@ -495,6 +495,25 @@ curl http://localhost:8002/internal/stats
 
 Подробности: [docs/agent.md](docs/agent.md).
 
+## Команда
+
+- Александр Голомазов - [wenstarn](https://github.com/wenstarn)
+- Анна Кашникова - [melpomene310](https://github.com/melpomene310)
+- Мария Дегтярева - [mashatged](https://github.com/mashatged)
+- Никита Угрюмов - [ugryumnik](https://github.com/ugryumnik)
+
+## Эксперименты
+
+В Hardset нужно найти все причины, которые мешали заказу в момент запроса.
+На двух наборах по 24 заказа сравнили single и MAS на DeepSeek V4.1 Flash.
+В первых прогонах обе системы нашли точный набор причин в 20 из 48 случаев.
+
+[Прежние результаты на 7 сценариях](docs/evaluation-results.md) (LLM Only 11/21, single и MAS по 21/21)
+получены до изменения промптов и метрики в этом PR.
+После изменений, по одному повтору: LLM Only 3/7, single и MAS по 7/7.
+
+[Агенты](docs/agent.md), [наборы и запуск](docs/hardset.md), [результаты](docs/hardset-results.md).
+
 ## Структура
 
 - `services/user-service` — FastAPI-сервис пользователей;
