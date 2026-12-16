@@ -255,7 +255,7 @@ function renderFinal(event) {
   } else if (event.tool === "submit_report") {
     const title = event.agent === "coordinator-synthesis" ? "📄 Черновик отчёта" : "📄 Отчёт";
     const card = addCard(event.agent, "final", title, event.t);
-    card.append(el("p", null, `${CATEGORY[p.category] || p.category} — ${p.component}`));
+    card.append(el("p", null, describeCauses(p)));
     card.append(el("p", null, p.summary));
   }
 }
@@ -348,6 +348,16 @@ function handleEvent(event) {
 }
 
 // ----------------------------------------------------------------- result --
+function describeCauses(report) {
+  const causes = [report, ...(report.additional_causes || [])].map((cause) => {
+    const name = CATEGORY[cause.category] || cause.category;
+    if (cause.component === "none") return name;
+    const target = cause.dependency && cause.dependency !== "none" ? " → " + cause.dependency : "";
+    return `${cause.component}${target} — ${name}`;
+  });
+  return [...new Set(causes)].join(" + ");
+}
+
 function renderResult(summary) {
   const report = summary.report || {};
   const box = $("result");
@@ -355,9 +365,8 @@ function renderResult(summary) {
   box.hidden = false;
   $("run-title").textContent = `${systemLabel(summary.system)}: готово`;
   box.append(el("p", "eyebrow", "Итоговый отчёт"));
-  box.append(el("h3", null, CATEGORY[report.category] || report.category));
-  const target = report.dependency && report.dependency !== "none" ? ` → ${report.dependency}` : "";
-  box.append(el("p", null, `Компонент: ${report.component}${target} · уверенность ${Math.round((report.confidence || 0) * 100)}%`));
+  box.append(el("h3", null, describeCauses(report)));
+  box.append(el("p", null, `Уверенность: ${Math.round((report.confidence || 0) * 100)}%`));
   box.append(el("p", null, report.summary));
   if (report.evidence?.length) {
     box.append(el("strong", null, "Доказательства"));
